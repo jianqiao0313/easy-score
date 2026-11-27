@@ -2,6 +2,7 @@ import { parseMusicXML } from './musicxml.mjs';
 import { ScoreRenderer } from './score-renderer.mjs';
 import { ScoreImporter, fetchJson } from './score-importer.mjs';
 import { createPlaybackControls } from './playback-controls.mjs';
+import { initLibraryAdmin } from './library-admin.mjs';
 import { loadPreferences, saveMeasuresPerRow } from './preferences.mjs';
 import { renderIcon, renderIcons } from './icons.js';
 import './style.css';
@@ -36,6 +37,10 @@ let retryAction = null;
 let currentTab = 'score';
 let layoutRenderRequest = 0;
 let historyRequest = 0;
+const appTitle = document.title;
+const emptyLabels = Object.fromEntries(
+  ['scoreOrigin', 'scoreTitle', 'scoreComposer', 'nowPlayingTitle', 'nowPlayingDetail'].map((key) => [key, ui[key].textContent]),
+);
 const preferences = loadPreferences();
 const scoreFontReady = Promise.all([
   document.fonts.load('400 16px "Source Han Sans CN VF"'),
@@ -54,6 +59,24 @@ const { player, setPlaying, updatePlayback, setTempo, updateSoundSourceLabel } =
   onTip: setPracticeTip,
 });
 
+const admin = initLibraryAdmin({
+  onRenamed(job) {
+    if (selectedScoreId() === job.id) {
+      activeJob.displayName = job.displayName;
+      if (score) updateScoreTitle(activeJob);
+    } else if (activeJobSource === 'history' && !activeJob && scoreIdFromUrl() === job.id) {
+      void loadHistoryScore(job);
+    }
+    return refreshHistory();
+  },
+  onDeleted(job) {
+    if (job.id === selectedScoreId() || job.id === scoreIdFromUrl()) {
+      setScoreUrl(null, 'replaceState');
+      showLibraryHome();
+    }
+    return refreshHistory();
+  },
+});
 ui.measuresPerRow.value = String(preferences.measuresPerRow);
 
 function setView(view) {
@@ -102,7 +125,7 @@ function showJob(job) {
   ui.jobStatusTitle.textContent = title;
   ui.jobStatusMessage.textContent = message;
   ui.scoreOrigin.textContent = activeJobSource === 'history' ? '本地历史乐谱' : '本次导入';
-  ui.scoreTitle.textContent = job.fileName || '正在读取乐谱';
+  ui.scoreTitle.textContent = job.displayName || job.fileName || '正在读取乐谱';
   ui.scoreComposer.textContent = job.sourceType === 'musicxml' ? `${progress}% · 正在读取乐谱文件` : `${progress}% · 识别结果请对照原谱校验`;
   setView('processingState');
 }
@@ -120,9 +143,13 @@ async function checkHealth() {
   }
 }
 
+function selectedScoreId() {
+  return activeJob?.canonicalId || activeJob?.id;
+}
+
 function updateHistorySelection() {
   for (const button of ui.historyList.querySelectorAll('[data-score-id]')) {
-    const selected = Boolean(score && button.dataset.scoreId === activeJob?.id);
+    const selected = Boolean(score && button.dataset.scoreId === selectedScoreId());
     button.classList.toggle('is-active', selected);
     if (selected) button.setAttribute('aria-current', 'true');
     else button.removeAttribute('aria-current');
@@ -138,14 +165,21 @@ async function refreshHistory() {
     if (!Array.isArray(scores)) throw new Error('历史乐谱数据格式错误');
     const items = scores.map((job) => {
       const item = ui.historyItemTemplate.content.cloneNode(true);
-      const button = item.querySelector('button');
+      const button = item.querySelector('.score-item');
+      button.href = scoreUrl(job.id);
       button.dataset.scoreId = job.id;
-      button.title = job.fileName;
-      item.querySelector('strong').textContent = job.fileName;
+      button.title = job.displayName || job.fileName;
+      button.querySelector('strong').textContent = button.title;
       const date = new Date(job.createdAt);
       const status = job.sourceType === 'musicxml' ? '已导入' : '已识别';
       item.querySelector('small').textContent = Number.isFinite(date.getTime()) ? `${date.toLocaleDateString('zh-CN')} · ${status}` : status;
-      button.addEventListener('click', () => loadHistoryScore(job));
+      button.addEventListener('click', (event) => {
+        if (!isPlainClick(event)) return;
+        event.preventDefault();
+        setScoreUrl(job.id);
+        void loadHistoryScore(job);
+      });
+      admin.enhanceHistoryItem(item, job);
       return item;
     });
     ui.historyList.replaceChildren(...items);
@@ -161,6 +195,50 @@ async function refreshHistory() {
   }
 }
 
+function scoreIdFromUrl() {
+  return new URL(location.href).searchParams.get('score');
+}
+
+function scoreUrl(id) {
+  const url = new URL(location.href);
+  if (id === null) url.searchParams.delete('score');
+  else url.searchParams.set('score', id);
+  return url;
+}
+
+function setScoreUrl(id, method = 'pushState') {
+  const url = scoreUrl(id);
+  if (url.href !== location.href) history[method](null, '', url);
+}
+
+function isPlainClick(event) {
+  return !event.defaultPrevented && event.button === 0 && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;
+}
+
+function showLibraryHome() {
+  ++activeRequest;
+  importer.cancel();
+  resetLoadedState();
+  activeJobSource = null;
+  retryAction = null;
+  setTab('score');
+  ui.pdfTab.hidden = false;
+  ui.sourceTabLabel.textContent = '原谱';
+  for (const [key, label] of Object.entries(emptyLabels)) ui[key].textContent = label;
+  setPracticeTip('练习提示', '载入乐谱后，可从任意位置开始播放。');
+  setView('emptyState');
+}
+
+function openScoreFromUrl() {
+  const id = scoreIdFromUrl();
+  if (id === null) return showLibraryHome();
+  if (!/^[A-Za-z0-9_-]+$/.test(id)) {
+    showLibraryHome();
+    return showError('乐谱链接无效，请从历史乐谱中选择。', null);
+  }
+  void loadHistoryScore({ id });
+}
+
 async function loadHistoryScore(entry) {
   if (score && activeJob?.id === entry.id) return setTab('score');
   const request = ++activeRequest;
@@ -168,13 +246,18 @@ async function loadHistoryScore(entry) {
   retryAction = retry;
   resetLoadedState();
   activeJobSource = 'history';
-  showJob({ status: 'loading', progress: 100, fileName: entry.fileName });
+  showJob({ status: 'loading', progress: 100, fileName: entry.displayName || entry.fileName });
   try {
-    const { job, xml } = await importer.open(entry.id);
+    const { job, xml } = await importer.open(entry.id, {
+      onProgress(job) { if (request === activeRequest) activeJob = job; },
+    });
     if (request !== activeRequest) return;
     await loadCompletedJob(job, xml, request);
   } catch (error) {
-    if (request === activeRequest) showError(`历史乐谱打开失败：${error.message}`, retry);
+    if (request === activeRequest) {
+      if (error.status === 404) showError('这份乐谱已删除或链接有误，请从历史乐谱中选择。', null);
+      else showError(`历史乐谱打开失败：${error.message}`, retry);
+    }
     void refreshHistory();
   }
 }
@@ -190,7 +273,10 @@ async function uploadFile(file) {
       onProgress: (job) => {
         if (request !== activeRequest) return;
         showJob(job);
-        if (job.status === 'done') void refreshHistory();
+        if (job.status === 'done') {
+          activeJob = job;
+          void refreshHistory();
+        }
       },
     });
     if (request !== activeRequest) return;
@@ -224,6 +310,7 @@ async function loadCompletedJob(job, source, request) {
   activeJob = job;
   await player.load(parsed);
   if (request !== activeRequest) return;
+  setScoreUrl(job.id, activeJobSource === 'history' ? 'replaceState' : 'pushState');
   player.setTempo(parsed.tempo || 96);
   player.setVolume(Number(ui.volumeRange.value) / 100);
   setOriginalSource(job);
@@ -255,11 +342,20 @@ function renderScore(source, request, layoutRequest = ++layoutRenderRequest) {
   });
 }
 
+function replacePdfPreview(url) {
+  // A fresh iframe starts its own navigation history. Reusing it would add PDF
+  // navigations to the browser's Back button between two score selections.
+  const frame = ui.pdfFrame.cloneNode(false);
+  if (url) frame.src = url;
+  else frame.removeAttribute('src');
+  frame.hidden = !url;
+  ui.pdfFrame.replaceWith(frame);
+  ui.pdfFrame = frame;
+}
+
 function setOriginalSource(job) {
   const type = job.sourceType || 'pdf';
-  ui.pdfFrame.removeAttribute('src');
   ui.sourceImage.removeAttribute('src');
-  ui.pdfFrame.hidden = type !== 'pdf';
   ui.sourceImage.hidden = type !== 'image';
   ui.pdfTab.hidden = type === 'musicxml';
   ui.pdfTab.disabled = type === 'musicxml';
@@ -268,19 +364,24 @@ function setOriginalSource(job) {
   ui.sourceTabLabel.textContent = type === 'image' ? '原始图片' : '原始 PDF';
   renderIcon(ui.pdfTab.querySelector('[data-icon]'), type === 'image' ? 'image' : 'pdf');
   if (type === 'image') ui.sourceImage.src = url;
-  else ui.pdfFrame.src = url;
+  else replacePdfPreview(url);
+}
+
+function updateScoreTitle(job) {
+  const parsedTitle = score.title?.trim();
+  const title = job.displayName || (parsedTitle && parsedTitle !== '未命名乐谱' ? parsedTitle : job.fileName) || '未命名乐谱';
+  document.title = `${title} · easy-score`;
+  ui.scoreTitle.textContent = title;
+  ui.nowPlayingTitle.textContent = title;
 }
 
 function populateScore(job) {
-  const parsedTitle = score.title?.trim();
-  const title = parsedTitle && parsedTitle !== '未命名乐谱' ? parsedTitle : (job.fileName || '未命名乐谱');
+  updateScoreTitle(job);
   const composer = score.composer?.trim() || '作曲者未标注';
   const bpm = Math.max(30, Math.min(240, Math.round(score.tempo || 96)));
   const sourceLabel = { pdf: 'PDF', image: '图片', musicxml: 'MusicXML' }[job.sourceType || 'pdf'];
   ui.scoreOrigin.textContent = `${sourceLabel} · ${activeJobSource === 'history' ? '本地历史乐谱' : '本次导入'}`;
-  ui.scoreTitle.textContent = title;
   ui.scoreComposer.textContent = composer;
-  ui.nowPlayingTitle.textContent = title;
   ui.nowPlayingDetail.textContent = `${composer} · ${score.parts?.length || 1} 个声部`;
   ui.timeSignature.textContent = score.timeSignature ? `${score.timeSignature.beats}/${score.timeSignature.beatType}` : '—';
   ui.keySignature.textContent = score.keySignature || '未标注';
@@ -305,6 +406,7 @@ function populateScore(job) {
 }
 
 function resetLoadedState() {
+  document.title = appTitle;
   player.stop();
   renderer.clear();
   layoutRenderRequest++;
@@ -317,9 +419,16 @@ function resetLoadedState() {
   ui.warningDetails.hidden = true;
   ui.exportButton.disabled = true;
   ui.pdfTab.disabled = true;
-  ui.pdfFrame.removeAttribute('src');
+  if (ui.pdfFrame.hasAttribute('src')) replacePdfPreview(null);
   ui.sourceImage.removeAttribute('src');
   [ui.playButton, ui.previousButton, ui.forwardButton, ui.seekRange].forEach((element) => { element.disabled = true; });
+  ui.seekRange.value = '0';
+  ui.currentTime.textContent = ui.totalTime.textContent = '0:00';
+  ui.currentMeasure.textContent = '—';
+  ui.totalMeasures.textContent = '/ —';
+  ui.nowPlayingTitle.textContent = emptyLabels.nowPlayingTitle;
+  ui.nowPlayingDetail.textContent = emptyLabels.nowPlayingDetail;
+  ui.soundSource.textContent = '等待乐谱';
   setPlaying(false);
 }
 
@@ -362,7 +471,7 @@ function exportXml() {
   const blob = new Blob([xmlText], { type: 'application/vnd.recordare.musicxml+xml' });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
-  const base = (score.title || activeJob?.fileName || 'score').replace(/\.[^.]+$/, '').replace(/[\\/:*?"<>|]/g, '-');
+  const base = (activeJob?.displayName || score.title || activeJob?.fileName?.replace(/\.[^.]+$/, '') || 'score').replace(/[\\/:*?"<>|]/g, '-');
   link.href = url;
   link.download = `${base}.musicxml`;
   link.click();
@@ -373,6 +482,13 @@ ui.uploadButton.addEventListener('click', () => ui.fileInput.click());
 ui.emptyUploadButton.addEventListener('click', () => ui.fileInput.click());
 ui.fileInput.addEventListener('change', () => uploadFile(ui.fileInput.files[0]));
 ui.historyRetry.addEventListener('click', refreshHistory);
+$('.brand').addEventListener('click', (event) => {
+  if (!isPlainClick(event)) return;
+  event.preventDefault();
+  setScoreUrl(null);
+  showLibraryHome();
+});
+window.addEventListener('popstate', openScoreFromUrl);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) void refreshHistory(); });
 ui.retryButton.addEventListener('click', () => retryAction?.());
 ui.scoreTab.addEventListener('click', () => setTab('score'));
@@ -409,3 +525,4 @@ window.addEventListener('beforeunload', () => {
 
 checkHealth();
 void refreshHistory();
+if (scoreIdFromUrl() !== null) openScoreFromUrl();

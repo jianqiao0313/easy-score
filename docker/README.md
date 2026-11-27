@@ -14,6 +14,10 @@ docker run -d --name easy-score -p 127.0.0.1:4173:4173 -v easy-score-data:/data 
 
 Apple Silicon 或其他 ARM 主机需在镜像名前加 `--platform linux/amd64`，并使用支持模拟运行的 Docker 环境。长期运行需要自动重启时，可再加 `--restart unless-stopped`。
 
+从包含乐谱管理功能的 `latest` 或对应提交镜像启动时，可在 Portainer 的容器环境变量中设置 `ADMIN_PASSWORD`，或在宿主机设置该变量并给 `docker run` 添加 `-e ADMIN_PASSWORD`。访客可以导入和播放，管理员通过页面右上角的「乐谱管理」登录后可以改名和删除。留空时关闭管理功能。
+
+此版本按源文件内容合并重复的历史乐谱，点击历史条目后可复制带 `?score=` 的地址直达乐谱。改名保留原链接。
+
 ## 功能
 
 - 导入 PDF、PNG 或 JPEG 印刷五线谱，通过 Audiveris 进行 OMR 识别；每个文件最大 50 MB。

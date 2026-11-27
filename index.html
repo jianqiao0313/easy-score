@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#f4f0e7" />
+    <meta name="theme-color" content="#172031" />
     <meta name="description" content="easy-score 支持 PDF、图片识谱和 MusicXML 导入，让你查看、播放并练习五线谱。" />
     <link rel="icon" href="/easy-score.svg" type="image/svg+xml" />
     <link rel="preload" href="/fonts/SourceHanSansCN-VF.otf.woff2" as="font" type="font/woff2" crossorigin />
@@ -12,13 +12,16 @@
   <body>
     <div id="app">
       <header class="topbar">
-        <a class="brand" href="#workspace" aria-label="easy-score 首页">
+        <a class="brand" href="/" aria-label="easy-score 首页">
           <img class="brand-mark" src="/easy-score.svg" alt="" />
           <span><strong>easy-score</strong><small>SHEET MUSIC PLAYER</small></span>
         </a>
-        <div class="topbar-status">
-          <span class="engine-dot" id="engineDot" aria-hidden="true"></span>
-          <span id="engineStatus">正在检查本地识谱引擎…</span>
+        <div class="topbar-tools">
+          <div class="topbar-status">
+            <span class="engine-dot" id="engineDot" aria-hidden="true"></span>
+            <span id="engineStatus">正在检查本地识谱引擎…</span>
+          </div>
+          <button class="admin-button" id="adminButton" type="button">乐谱管理</button>
         </div>
       </header>
 
@@ -44,11 +47,15 @@
             <button class="text-button" id="historyRetry" type="button" hidden><span data-icon="refresh" aria-hidden="true"></span>重新读取</button>
             <template id="historyItemTemplate">
               <li>
-                <button class="score-item" type="button">
+                <a class="score-item" href="">
                   <span class="score-thumb" data-icon="score" aria-hidden="true"></span>
                   <span class="score-item-copy"><strong></strong><small></small></span>
                   <span class="score-arrow" data-icon="right" aria-hidden="true"></span>
-                </button>
+                </a>
+                <span class="score-admin-actions" aria-label="乐谱管理操作">
+                  <button type="button" data-score-action="rename">改名</button>
+                  <button type="button" data-score-action="delete">删除</button>
+                </span>
               </li>
             </template>
           </div>
@@ -63,8 +70,8 @@
           <div class="score-toolbar">
             <div class="score-identity">
               <p class="eyebrow" id="scoreOrigin">尚未载入乐谱</p>
-              <h2 id="scoreTitle">让纸上的旋律，再次流动</h2>
-              <p id="scoreComposer">导入 PDF、MusicXML 或图片，即可开始练习</p>
+              <h2 id="scoreTitle">尚未选择乐谱</h2>
+              <p id="scoreComposer">支持 PDF、MusicXML、PNG 和 JPG</p>
             </div>
             <div class="score-actions">
               <label class="measures-per-row">每行
@@ -82,7 +89,7 @@
               </label>
               <div class="view-tabs" role="tablist" aria-label="预览方式">
                 <button class="tab is-active" id="scoreTab" role="tab" aria-selected="true" aria-controls="scoreView" type="button"><span data-icon="score" aria-hidden="true"></span>乐谱</button>
-                <button class="tab" id="pdfTab" role="tab" aria-selected="false" aria-controls="pdfView" type="button" disabled><span data-icon="pdf" aria-hidden="true"></span><span id="sourceTabLabel">原始 PDF</span></button>
+                <button class="tab" id="pdfTab" role="tab" aria-selected="false" aria-controls="pdfView" type="button" disabled><span data-icon="pdf" aria-hidden="true"></span><span id="sourceTabLabel">原谱</span></button>
               </div>
               <button class="icon-button" id="exportButton" type="button" disabled aria-label="导出 MusicXML" title="导出 MusicXML"><span data-icon="download" aria-hidden="true"></span></button>
             </div>
@@ -90,9 +97,12 @@
 
           <div class="score-canvas-wrap" id="dropZone">
             <section class="empty-state" id="emptyState">
-              <div class="empty-emblem" aria-hidden="true"><span data-icon="music"></span></div>
-              <p class="eyebrow">YOUR SCORE, YOUR TEMPO</p>
-              <h2>从一页乐谱开始</h2>
+              <div class="empty-score-art" aria-hidden="true">
+                <span class="art-title">andante</span>
+                <span class="art-tempo">♩ = 96</span>
+                <span class="art-staff"><i>𝄞</i><b>♪</b><b>♫</b><b>♩</b></span>
+              </div>
+              <h2>导入一份乐谱</h2>
               <p>导入 MusicXML 即可播放，也可识别 PDF 或 PNG / JPG 图片中的印刷五线谱，按自己的速度练习。</p>
               <div class="empty-actions">
                 <button class="primary-button" id="emptyUploadButton" type="button"><span data-icon="upload" aria-hidden="true"></span>导入乐谱</button>
@@ -197,6 +207,53 @@
         </div>
         <div class="transport-measure"><span>小节</span><strong id="currentMeasure">—</strong><small id="totalMeasures">/ —</small></div>
       </footer>
+
+      <dialog class="admin-dialog" id="adminDialog" aria-labelledby="adminDialogTitle">
+        <div class="dialog-head">
+          <div>
+            <p class="eyebrow">ADMINISTRATION</p>
+            <h2 id="adminDialogTitle">乐谱管理</h2>
+          </div>
+          <button class="dialog-close" type="button" data-admin-close aria-label="关闭">×</button>
+        </div>
+        <div id="adminLoginView">
+          <p class="dialog-copy">输入超级管理员密码，即可重命名或删除历史乐谱。</p>
+          <form id="adminLoginForm">
+            <label for="adminPassword">管理员密码</label>
+            <input id="adminPassword" name="password" type="password" autocomplete="current-password" required />
+            <p class="form-error" id="adminLoginError" role="alert" hidden></p>
+            <button class="primary-button dialog-submit" type="submit">进入管理模式</button>
+          </form>
+        </div>
+        <div id="adminSessionView" hidden>
+          <div class="admin-success" aria-hidden="true">✓</div>
+          <h3>管理模式已开启</h3>
+          <p class="dialog-copy">历史乐谱旁会显示改名和删除操作。完成后请及时退出。</p>
+          <button class="secondary-button dialog-submit" id="adminLogoutButton" type="button">退出管理模式</button>
+        </div>
+      </dialog>
+
+      <dialog class="admin-dialog" id="scoreAdminDialog" aria-labelledby="scoreAdminTitle">
+        <div class="dialog-head">
+          <div>
+            <p class="eyebrow">SCORE MANAGEMENT</p>
+            <h2 id="scoreAdminTitle">管理乐谱</h2>
+          </div>
+          <button class="dialog-close" type="button" data-score-admin-close aria-label="关闭">×</button>
+        </div>
+        <form id="scoreAdminForm">
+          <p class="dialog-copy" id="scoreAdminDescription"></p>
+          <div id="scoreAdminNameField">
+            <label for="scoreAdminName">乐谱名称</label>
+            <input id="scoreAdminName" name="name" type="text" maxlength="120" autocomplete="off" />
+          </div>
+          <p class="form-error" id="scoreAdminError" role="alert" hidden></p>
+          <div class="dialog-actions">
+            <button class="secondary-button" type="button" data-score-admin-close>取消</button>
+            <button class="primary-button" id="scoreAdminSubmit" type="submit">保存名称</button>
+          </div>
+        </form>
+      </dialog>
     </div>
     <script type="module" src="/src/main.js"></script>
   </body>

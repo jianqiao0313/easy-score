@@ -8,6 +8,7 @@ services:
     image: easy-score:local
     environment:
       OMR_TIMEOUT_MS: 600000
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
     ports:
       - "127.0.0.1:4173:4173"
     volumes:

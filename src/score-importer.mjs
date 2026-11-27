@@ -13,7 +13,11 @@ function invalidUpload(message) {
 export async function fetchJson(url, options, fetchImpl = globalThis.fetch) {
   const response = await fetchImpl(url, options);
   const body = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(body.message || body.error || `请求失败（${response.status}）`);
+  if (!response.ok) {
+    const error = new Error(body.message || body.error || `请求失败（${response.status}）`);
+    error.status = response.status;
+    throw error;
+  }
   return body;
 }
 

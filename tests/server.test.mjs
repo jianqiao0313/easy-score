@@ -418,7 +418,7 @@ test('score listing returns only complete local imports newest first without exp
   }));
   await writeStoredJob(jobsRoot, newId, done(newId, 'new.pdf', {
     createdAt: '2026-03-01T00:00:00.000Z', updatedAt: '2026-02-01T00:00:00.000Z',
-  }));
+  }), { pdf: Buffer.concat([TEST_PDF, Buffer.from('\nnew score')]) });
   await writeStoredJob(jobsRoot, 'mismatch', done('different-id', 'mismatch.pdf'));
   await writeStoredJob(jobsRoot, 'error-job', { id: 'error-job', status: 'error' });
   await writeStoredJob(jobsRoot, 'queued-job', { id: 'queued-job', status: 'queued' });
